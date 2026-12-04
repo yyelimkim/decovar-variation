@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Variable Font Tester</title>
+<style>
+  :root{ --bg:#f6f5f2; --ink:#111; --dim:#8a8780; --line:#e2e0da; --accent:#ff2a6d; --panel:#fff; --fs:12px }
+  *{box-sizing:border-box}
+  html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:var(--fs)/1.4 ui-sans-serif,system-ui,-apple-system,"Helvetica Neue",sans-serif}
+  .app{display:grid;grid-template-columns:300px 1fr;height:100%}
+  aside{background:var(--panel);border-right:1px solid var(--line);overflow-y:auto;padding:16px 18px 32px}
+  aside h1{font-size:15px;margin:0 0 2px;font-weight:650}
+  .sub{color:var(--dim);font-size:11px;margin-bottom:14px}
+  .sec{margin:16px 0 0;padding-top:14px;border-top:1px solid var(--line)}
+  .sec h2{font-size:11px;font-weight:600;color:var(--dim);margin:0 0 10px;display:flex;justify-content:space-between;align-items:center}
+  select,button{font:inherit;color:var(--ink);background:#fff;border:1px solid var(--line);border-radius:6px;padding:5px 9px;cursor:pointer}
+  button:hover,select:hover{border-color:#c9c6bf}
+  button.on{background:var(--ink);color:#fff;border-color:var(--ink)}
+  select{width:100%}
+  .axis{margin:9px 0}
+  .axis .top{display:flex;align-items:baseline;gap:6px}
+  .axis .nm{flex:1}
+  .axis .tag{font:10px ui-monospace,monospace;color:var(--dim)}
+  .axis .val{width:44px;text-align:right;font-variant-numeric:tabular-nums;border:0;background:transparent;font:inherit;color:var(--ink);padding:0}
+  .axis .play{border:0;background:none;padding:0 2px;color:var(--dim);font-size:10px;width:16px}
+  .axis .play.on{color:var(--accent);background:none}
+  input[type=range]{width:100%;appearance:none;background:transparent;height:16px;margin:2px 0 0}
+  input[type=range]::-webkit-slider-runnable-track{height:2px;background:var(--line)}
+  input[type=range]::-webkit-slider-thumb{appearance:none;width:10px;height:16px;border-radius:3px;background:var(--accent);margin-top:-7px}
+  .presets{display:flex;flex-wrap:wrap;gap:5px}
+  .presets button{padding:3px 8px;font-size:11px}
+  .row{display:grid;grid-template-columns:70px 1fr 38px;gap:8px;align-items:center;margin:7px 0}
+  .row label{color:var(--dim)} .row output{text-align:right;font-variant-numeric:tabular-nums}
+  .btns{display:flex;flex-wrap:wrap;gap:6px}
+  input[type=color]{width:28px;height:22px;border:1px solid var(--line);border-radius:4px;padding:0;background:none}
+  main{position:relative;overflow:auto;display:flex;flex-direction:column}
+  .bar{display:flex;gap:8px;align-items:center;padding:12px 24px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+  .bar .sp{flex:1}
+  .bar .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
+  .bar .seg button{border:0;border-radius:0}
+  .bar .seg button+button{border-left:1px solid var(--line)}
+  #sample{flex:1;padding:40px 48px;outline:none;text-transform:uppercase;word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;background:var(--line);padding:0;margin:0 24px 40px;border:1px solid var(--line)}
+  .grid div{background:var(--bg);aspect-ratio:1;display:flex;align-items:center;justify-content:center;position:relative}
+  .grid div span{position:absolute;left:6px;top:4px;font:10px ui-monospace,monospace;color:var(--dim)}
+  .css{font:11px/1.5 ui-monospace,monospace;background:#f1efea;border-radius:6px;padding:8px 10px;white-space:pre-wrap;word-break:break-all;cursor:copy;color:#444}
+  .drop{position:fixed;inset:0;background:rgba(246,245,242,.9);display:none;align-items:center;justify-content:center;font-size:18px;z-index:9}
+  .drop.on{display:flex} .drop div{border:2px dashed var(--accent);border-radius:14px;padding:40px 60px;color:var(--accent)}
+  .hidden{display:none!important}
+</style>
+</head>
+<body>
+<div class="app">
+  <aside>
+    <h1 id="fontTitle">—</h1>
+    <div class="sub" id="fontSub">Loading…</div>
+    <select id="fontSel"></select>
+    <div class="btns" style="margin-top:8px"><button id="pick">Open .ttf/.woff2…</button><input type="file" id="file" accept=".ttf,.otf,.woff,.woff2" hidden></div>
+
+    <div class="sec"><h2>Presets</h2><div class="presets" id="presets"></div></div>
+
+    <div class="sec">
+      <h2>Axes <span class="btns"><button id="random">Random</button><button id="reset">Reset</button></span></h2>
+      <div id="axes"></div>
+    </div>
+
+    <div class="sec">
+      <h2>Animate</h2>
+      <div class="btns"><button id="animAll">▶ Animate all</button><button id="wander">▶ Wander</button></div>
+      <div class="row"><label>Speed</label><input type="range" id="speed" min="0.1" max="3" step="0.05" value="1"><output>1.0</output></div>
+    </div>
+
+    <div class="sec">
+      <h2>Display</h2>
+      <div class="row"><label>Size</label><input type="range" id="size" min="16" max="400" step="1" value="120"><output></output></div>
+      <div class="row"><label>Leading</label><input type="range" id="leading" min="0.7" max="2" step="0.01" value="1.05"><output></output></div>
+      <div class="row"><label>Tracking</label><input type="range" id="tracking" min="-0.1" max="0.4" step="0.005" value="0"><output></output></div>
+      <div class="row"><label>Colors</label><span class="btns"><input type="color" id="ink" value="#111111"><input type="color" id="paper" value="#f6f5f2"></span><span></span></div>
+    </div>
+
+    <div class="sec"><h2>CSS <span class="sub" style="margin:0">click to copy</span></h2><div class="css" id="css"></div></div>
+  </aside>
+  <main>
+    <div class="bar">
+      <div class="seg" id="view"><button data-v="text" class="on">Text</button><button data-v="glyphs">Glyphs</button></div>
+      <div class="seg" id="texts"><button data-t="ABCDEFGHIJKLMNOPQRSTUVWXYZ">A–Z</button><button data-t="DECOVAR">Word</button><button data-t="SPHINX OF BLACK QUARTZ, JUDGE MY VOW">Pangram</button><button data-t="0123456789 !?&@#$£+-=">Figures</button></div>
+      <span class="sp"></span>
+      <span class="sub" style="margin:0">Type in the sample to edit · drop a font anywhere</span>
+    </div>
+    <div id="sample" contenteditable spellcheck="false">ABCDEFGHIJKLMNOPQRSTUVWXYZ</div>
+    <div class="grid hidden" id="grid"></div>
+  </main>
+</div>
+<div class="drop" id="drop"><div>Drop a variable font</div></div>
+
+<script>
+// Fonts in this repo. Add the Helvetica build here when it exists.
+const FONTS = [
+  {name:'Decovar Alpha (original)', url:'../fonts/DecovarAlpha-VF.ttf'},
+];
+
+// ---- minimal OpenType reader: fvar axes + named instances + cmap chars ----
+function readFont(buf){
+  const dv=new DataView(buf); const u16=o=>dv.getUint16(o), u32=o=>dv.getUint32(o), fx=o=>dv.getInt32(o)/65536;
+  const tags={}; const n=u16(4);
+  for(let i=0;i<n;i++){ const o=12+i*16; tags[String.fromCharCode(...new Uint8Array(buf,o,4))]={off:u32(o+8),len:u32(o+12)}; }
+  const names={};
+  if(tags.name){ const b=tags.name.off, cnt=u16(b+2), so=b+u16(b+4);
+    for(let i=0;i<cnt;i++){ const r=b+6+i*12, pid=u16(r), id=u16(r+6), len=u16(r+8), off=u16(r+10);
+      if(names[id]&&pid!==3) continue; let s='';
+      if(pid===3||pid===0){ for(let j=0;j<len;j+=2) s+=String.fromCharCode(u16(so+off+j)); } else { for(let j=0;j<len;j++) s+=String.fromCharCode(dv.getUint8(so+off+j)); }
+      if(!names[id]||pid===3) names[id]=s; } }
+  const axes=[], instances=[];
+  if(tags.fvar){ const b=tags.fvar.off, ao=b+u16(b+4), ac=u16(b+8), as=u16(b+10), ic=u16(b+12), is=u16(b+14);
+    for(let i=0;i<ac;i++){ const o=ao+i*as; axes.push({tag:String.fromCharCode(...new Uint8Array(buf,o,4)),min:fx(o+4),def:fx(o+8),max:fx(o+12),name:names[u16(o+18)]||''}); }
+    for(let i=0;i<ic;i++){ const o=ao+ac*as+i*is; const c={}; axes.forEach((a,k)=>c[a.tag]=fx(o+4+k*4)); instances.push({name:names[u16(o)]||('Instance '+(i+1)),coords:c}); } }
+  const chars=[];
+  if(tags.cmap){ const b=tags.cmap.off, nt=u16(b+2); let sub=null;
+    for(let i=0;i<nt;i++){ const r=b+4+i*8, p=u16(r), e=u16(r+2), o=b+u32(r+4); if(u16(o)===4&&(p===3&&e===1||p===0)) sub=o; }
+    if(sub){ const sc=u16(sub+6)/2; for(let i=0;i<sc;i++){ const end=u16(sub+14+i*2), start=u16(sub+16+sc*2+i*2); for(let c=start;c<=end&&c<0xffff;c++) chars.push(c); } } }
+  return {family:names[16]||names[1]||'Font', axes, instances, chars};
+}
+
+// ---- state ----
+let font=null, vals={}, playing=new Set(), wander=false, fontSeq=0;
+const $=id=>document.getElementById(id);
+const sample=$('sample'), grid=$('grid');
+
+async function loadFont(buf,label){
+  const info=readFont(buf); const fam='VF'+(++fontSeq);
+  const ff=new FontFace(fam,buf); await ff.load(); document.fonts.add(ff);
+  font={...info,fam,label}; vals={}; font.axes.forEach(a=>vals[a.tag]=a.def); playing.clear(); wander=false;
+  $('fontTitle').textContent=label||info.family; $('fontSub').textContent=`${info.axes.length} axes · ${info.instances.length} presets · ${info.chars.length} glyphs`;
+  buildAxes(); buildPresets(); buildGrid(); apply(); syncAnimBtns();
+}
+async function loadURL(url,label){ const r=await fetch(url); if(!r.ok) throw new Error(url); loadFont(await r.arrayBuffer(),label); }
+
+function buildAxes(){
+  const el=$('axes'); el.innerHTML='';
+  if(!font.axes.length){ el.innerHTML='<div class="sub">This font has no variation axes.</div>'; return; }
+  for(const a of font.axes){
+    const d=document.createElement('div'); d.className='axis';
+    d.innerHTML=`<div class="top"><button class="play" title="Animate this axis">▶</button><span class="nm"></span><span class="tag">${a.tag}</span><input class="val" type="number"></div><input type="range" min="${a.min}" max="${a.max}" step="${(a.max-a.min)>20?1:0.01}">`;
+    d.querySelector('.nm').textContent=a.name.replace('Shearded','Sheared')||a.tag;
+    const r=d.querySelector('input[type=range]'), v=d.querySelector('.val'), p=d.querySelector('.play');
+    r.oninput=()=>{ vals[a.tag]=+r.value; playing.delete(a.tag); syncAnimBtns(); apply(); };
+    v.onchange=()=>{ vals[a.tag]=Math.min(a.max,Math.max(a.min,+v.value||0)); apply(); };
+    p.onclick=()=>{ playing.has(a.tag)?playing.delete(a.tag):playing.add(a.tag); syncAnimBtns(); };
+    r.ondblclick=()=>{ vals[a.tag]=a.def; apply(); };
+    a.el={r,v,p}; el.appendChild(d);
+  }
+}
+function buildPresets(){
+  const el=$('presets'); el.innerHTML='';
+  const list=font.instances.length?font.instances:[{name:'Default',coords:Object.fromEntries(font.axes.map(a=>[a.tag,a.def]))}];
+  for(const ins of list){ const b=document.createElement('button'); b.textContent=ins.name; b.onclick=()=>{ stopAll(); Object.assign(vals,ins.coords); apply(); }; el.appendChild(b); }
+}
+function buildGrid(){
+  grid.innerHTML='';
+  for(const c of font.chars){ if(c<33) continue; const d=document.createElement('div'); d.innerHTML=`<span>${c.toString(16).toUpperCase().padStart(4,'0')}</span>`; d.append(String.fromCodePoint(c)); grid.appendChild(d); }
+}
+function settings(){ return font.axes.map(a=>`"${a.tag}" ${Math.round(vals[a.tag]*100)/100}`).join(', '); }
+function apply(){
+  if(!font) return;
+  const fvs=settings()||'normal';
+  for(const el of [sample,grid]){ el.style.fontFamily=`"${font.fam}", sans-serif`; el.style.fontVariationSettings=fvs; }
+  for(const a of font.axes){ a.el.r.value=vals[a.tag]; a.el.v.value=Math.round(vals[a.tag]); }
+  const nonDef=font.axes.filter(a=>Math.round(vals[a.tag])!==a.def);
+  $('css').textContent=`font-family: "${font.family}";\nfont-variation-settings: ${nonDef.length?nonDef.map(a=>`"${a.tag}" ${Math.round(vals[a.tag])}`).join(', '):'normal'};`;
+  [...$('presets').children].forEach((b,i)=>{ const ins=font.instances[i]; b.classList.toggle('on',!!ins&&font.axes.every(a=>Math.round(vals[a.tag])===Math.round(ins.coords[a.tag]))); });
+}
+function display(){
+  const s=+$('size').value, l=+$('leading').value, t=+$('tracking').value;
+  sample.style.fontSize=s+'px'; sample.style.lineHeight=l; sample.style.letterSpacing=t+'em';
+  grid.style.fontSize=Math.min(s,90)+'px';
+  document.documentElement.style.setProperty('--bg',$('paper').value); sample.style.color=$('ink').value; grid.style.color=$('ink').value;
+  for(const id of ['size','leading','tracking','speed']){ const e=$(id); e.nextElementSibling.textContent=(+e.value).toFixed(id==='size'?0:2).replace(/\.00$/,'.0'); }
+}
+['size','leading','tracking','ink','paper','speed'].forEach(id=>$(id).addEventListener('input',display)); display();
+
+// ---- animation ----
+const phase={}; let wanderTargets={}, lastT=performance.now(), clock=0;
+function syncAnimBtns(){
+  if(font) for(const a of font.axes){ a.el.p.classList.toggle('on',playing.has(a.tag)); a.el.p.textContent=playing.has(a.tag)?'■':'▶'; }
+  $('animAll').classList.toggle('on',font&&playing.size===font.axes.length&&font.axes.length>0); $('animAll').textContent=($('animAll').classList.contains('on')?'■ Stop':'▶ Animate all');
+  $('wander').classList.toggle('on',wander); $('wander').textContent=wander?'■ Stop wander':'▶ Wander';
+}
+function stopAll(){ playing.clear(); wander=false; syncAnimBtns(); }
+$('animAll').onclick=()=>{ if(playing.size===font.axes.length){ playing.clear(); } else { wander=false; font.axes.forEach((a,i)=>{ playing.add(a.tag); phase[a.tag]=i*0.7; }); } syncAnimBtns(); };
+$('wander').onclick=()=>{ wander=!wander; if(wander) playing.clear(); wanderTargets={}; syncAnimBtns(); };
+function tick(now){
+  const dt=Math.min(0.05,(now-lastT)/1000); lastT=now; const sp=+$('speed').value; clock+=dt*sp;
+  if(font&&(playing.size||wander)){
+    for(const a of font.axes){
+      if(playing.has(a.tag)){ const ph=phase[a.tag]??0; const t=(Math.sin(clock*1.3+ph)+1)/2; vals[a.tag]=a.min+(a.max-a.min)*t; }
+      else if(wander){ let w=wanderTargets[a.tag]; if(!w||clock>w.until) w=wanderTargets[a.tag]={to:Math.random()<0.45?a.def:a.min+Math.random()*(a.max-a.min),until:clock+1+Math.random()*2.5};
+        vals[a.tag]+= (w.to-vals[a.tag])*(1-Math.exp(-dt*sp*2.2)); }
+    }
+    apply();
+  }
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+$('random').onclick=()=>{ stopAll(); font.axes.forEach(a=>vals[a.tag]=Math.random()<0.5?a.def:Math.round(a.min+Math.random()*(a.max-a.min))); apply(); };
+$('reset').onclick=()=>{ stopAll(); font.axes.forEach(a=>vals[a.tag]=a.def); apply(); };
+$('css').onclick=()=>navigator.clipboard.writeText($('css').textContent);
+
+// ---- sample text / view ----
+$('texts').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; sample.textContent=b.dataset.t; };
+$('view').onclick=e=>{ const b=e.target.closest('button'); if(!b) return; [...$('view').children].forEach(x=>x.classList.toggle('on',x===b));
+  const g=b.dataset.v==='glyphs'; grid.classList.toggle('hidden',!g); sample.classList.toggle('hidden',g); };
+
+// ---- font loading ----
+FONTS.forEach((f,i)=>{ const o=document.createElement('option'); o.value=i; o.textContent=f.name; $('fontSel').appendChild(o); });
+$('fontSel').onchange=()=>{ const f=FONTS[$('fontSel').value]; loadURL(f.url,f.name); };
+const fileEl=$('file'); $('pick').onclick=()=>fileEl.click();
+async function takeFile(f){ if(!f) return; const buf=await f.arrayBuffer(); const o=document.createElement('option'); o.textContent=f.name+' (local)'; o.disabled=true; $('fontSel').appendChild(o); $('fontSel').value=''; loadFont(buf,f.name.replace(/\.(ttf|otf|woff2?)$/i,'')); }
+fileEl.onchange=()=>takeFile(fileEl.files[0]);
+let dd=0; addEventListener('dragenter',e=>{e.preventDefault();dd++;$('drop').classList.add('on')}); addEventListener('dragleave',()=>{ if(!--dd) $('drop').classList.remove('on'); });
+addEventListener('dragover',e=>e.preventDefault()); addEventListener('drop',e=>{ e.preventDefault(); dd=0; $('drop').classList.remove('on'); takeFile(e.dataTransfer.files[0]); });
+
+loadURL(FONTS[0].url,FONTS[0].name).catch(e=>{ $('fontSub').textContent='Could not load '+FONTS[0].url+' — serve the repo root over http.'; });
+</script>
+</body>
+</html>
