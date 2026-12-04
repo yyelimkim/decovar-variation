@@ -196,7 +196,10 @@ def glyph_strokes(r: Raster, step):
         t1 = (not closed) and deg.get(b) == 1
         j0 = 0 if (closed or t0) else dist[a] / r.s
         j1 = 0 if (closed or t1) else dist[b] / r.s
-        strokes.append(Stroke(P, closed, t0, t1, j0, j1))
+        st_ = Stroke(P, closed, t0, t1, j0, j1)
+        st_.nodes = [None if (closed or t0) else a, None if (closed or t1) else b]
+        st_.jkind = [None, None]
+        strokes.append(st_)
     return strokes
 
 
@@ -395,6 +398,135 @@ def trim_indices(st, g, k_margin_term, k_margin_junc):
     return i0, i1, cum
 
 
+def link_structure(strokes, geos0, step):
+    """classify every junction end (decided on the default master):
+    'block'   - the overlap of the meeting strokes becomes a solid block (stems, corners, X, Y, K)
+    'through' - a diagonal stroke passing a side join keeps its hollow running through (A's legs)
+    'attach'  - the stroke joining that diagonal: its hollow stops at the leg's inner hairline."""
+    # skeleton junctions are often 2-3 neighbouring pixels: merge them into one node
+    raw = []
+    for si, st in enumerate(strokes):
+        for k in range(2):
+            if st.nodes[k] is not None:
+                raw.append((st.nodes[k], si, k))
+    groups = []
+    for px, si, k in raw:
+        for gr in groups:
+            if any(abs(px[0] - q[0]) <= 4 and abs(px[1] - q[1]) <= 4 for q, _, _ in gr):
+                gr.append((px, si, k))
+                break
+        else:
+            groups.append([(px, si, k)])
+    ends = {j: [(si, k) for _, si, k in gr] for j, gr in enumerate(groups)}
+    for node, lst in ends.items():
+        dirs = []
+        for si, k in lst:
+            P = geos0[si].P
+            m = max(1, min(len(P) - 1, int(round(2 * float(np.median(geos0[si].H)) / step))))
+            a, b = (P[0], P[m]) if k == 0 else (P[-1], P[-1 - m])
+            d = b - a
+            dirs.append(d / (np.linalg.norm(d) + 1e-9))
+        kind = {(si, k): 'block' for si, k in lst}
+        if len(lst) == 3:
+            for x in range(3):
+                for y in range(x + 1, 3):
+                    if float(np.dot(dirs[x], dirs[y])) < -0.8:  # collinear pair = the through stroke
+                        ang = math.degrees(math.atan2(dirs[x][1], dirs[x][0])) % 90
+                        if 15 < ang < 75:  # a diagonal: no block, hollow links through
+                            z = 3 - x - y
+                            kind[lst[x]] = kind[lst[y]] = 'through'
+                            kind[lst[z]] = 'attach'
+        for (si, k), kd in kind.items():
+            strokes[si].jkind[k] = kd
+    return ends
+
+
+def _rev_geo(g):
+    r = Geo(g.P[::-1].copy(), g.H[::-1].copy(), [g.ends[1], g.ends[0]], g.B[::-1].copy(), g.A[::-1].copy())
+    return r
+
+
+def _rev_stroke(st):
+    r = Stroke(st.P[::-1].copy(), st.closed, st.term[1], st.term[0], st.junc[1], st.junc[0])
+    r.nodes = [st.nodes[1], st.nodes[0]]
+    r.jkind = [st.jkind[1], st.jkind[0]]
+    return r
+
+
+def merge_through(strokes, per, ends):
+    """join the two halves of a stroke that a diagonal join splits (A's leg at the crossbar),
+    so its hollow is one continuous ribbon. Returns new (strokes, per)."""
+    strokes = list(strokes)
+    per = {w: list(gs) for w, gs in per.items()}
+    pairs = []
+    for node, lst in ends.items():
+        th = [(si, k) for si, k in lst if strokes[si].jkind[k] == 'through']
+        if len(th) == 2:
+            pairs.append(th)
+    alive = list(range(len(strokes)))
+    remap = {i: i for i in range(len(strokes))}  # original index -> current index (after merges)
+    for (a, ka), (b, kb) in pairs:
+        a, b = remap[a], remap[b]
+        if a == b:
+            continue
+        sa, sb = strokes[a], strokes[b]
+        # orient: a ends at the join, b starts at it
+        flip_a, flip_b = ka == 0, kb == 1
+        sa2 = _rev_stroke(sa) if flip_a else sa
+        sb2 = _rev_stroke(sb) if flip_b else sb
+        m = Stroke(np.vstack([sa2.P, sb2.P]), False, sa2.term[0], sb2.term[1], sa2.junc[0], sb2.junc[1])
+        m.nodes = [sa2.nodes[0], sb2.nodes[1]]
+        m.jkind = [sa2.jkind[0], sb2.jkind[1]]
+        for w, gs in per.items():
+            ga = _rev_geo(gs[a]) if flip_a else gs[a]
+            gb = _rev_geo(gs[b]) if flip_b else gs[b]
+            gs[a] = Geo(np.vstack([ga.P, gb.P]), np.concatenate([ga.H, gb.H]), [ga.ends[0], gb.ends[1]],
+                        np.concatenate([ga.A, gb.A]), np.concatenate([ga.B, gb.B]))
+            gs[b] = None
+        strokes[a], strokes[b] = m, None
+        for k_, v_ in remap.items():
+            if v_ == b:
+                remap[k_] = a
+    keep = [i for i, st in enumerate(strokes) if st is not None]
+    return [strokes[i] for i in keep], {w: [gs[i] for i in keep] for w, gs in per.items()}
+
+
+def link_margins(strokes, geos, wall):
+    """per master: arc distance from each junction end at which the hollow starts, so hollows run
+    exactly up to the edge of the strokes they meet; the solid block is just their overlap."""
+    for g in geos:
+        g.jm = [0.0, 0.0]
+    meds = [float(np.median(g.H)) for g in geos]
+    for si, (st, g) in enumerate(zip(strokes, geos)):
+        for k in range(2):
+            if st.nodes[k] is None or st.jkind[k] == 'through':
+                continue
+            J = g.P[0] if k == 0 else g.P[-1]
+            others = [geos[j] for j in range(len(geos)) if j != si
+                      and np.min(np.linalg.norm(geos[j].P - J, axis=1)) < 1.6 * meds[j]]
+            if not others:
+                continue
+            T, N = frames(g.P, st.closed)
+            h_own = meds[si] * 0.92
+            cum = _arc(g.P, False)
+            n = len(g.P)
+            order = range(n) if k == 0 else range(n - 1, -1, -1)
+            m = cum[n - 1] / 2
+            for i in order:
+                hit = False
+                for q in (g.P[i] + N[i] * h_own, g.P[i] - N[i] * h_own, g.P[i]):
+                    for o in others:
+                        if np.min(np.linalg.norm(o.P - q, axis=1)) < float(np.median(o.H)) * 0.98:
+                            hit = True
+                            break
+                    if hit:
+                        break
+                if not hit:
+                    m = cum[i] if k == 0 else cum[n - 1] - cum[i]
+                    break
+            g.jm[k] = min(m + (wall if st.jkind[k] == 'attach' else 0.0), cum[n - 1] / 2)
+
+
 def _arc(P, closed):
     seg = np.linalg.norm(np.diff(np.vstack([P, P[:1]]) if closed else P, axis=0), axis=1)
     return np.concatenate([[0], np.cumsum(seg)])  # closed: len n+1, last = full loop length
@@ -524,7 +656,9 @@ def checker_plan(st, g0, unit):
         s0 = resolve(lb, st, g0, cum, unit)
         s1 = resolve(rb, st, g0, cum, unit) + (Lfull if wraps else 0)
         # is this run straight? (mid blocks only on straight runs)
-        i0, i1 = int(np.searchsorted(cum, s0 % Lfull if st.closed else s0)), int(np.searchsorted(cum, s1 % Lfull if st.closed else s1))
+        e_ = min(1.5 * hm, (s1 - s0) / 4)  # judge straightness away from the run's ends
+        i0 = int(np.searchsorted(cum, (s0 + e_) % Lfull if st.closed else s0 + e_))
+        i1 = int(np.searchsorted(cum, (s1 - e_) % Lfull if st.closed else s1 - e_))
         ids = [(i0 + j) % n for j in range(((i1 - i0) % n) + 1)] if st.closed else list(range(max(0, i0), min(n, i1 + 1)))
         rr = [R[j] for j in ids if np.isfinite(R[j])]
         straight = (not rr) or min(rr) > 1.2 * caph
@@ -570,11 +704,18 @@ def resolve(b, st, g, cum, unit, g0=None):
         m = term_margin(g, v, cum, blk)
         return m if v == 0 else Lopen - m
     if kind == 'junc':
-        h0 = float(np.median(g0.H)) if g0 is not None else hm
-        m = st.junc[v] * (hm / max(h0, 1e-6)) + blk
+        m = g.jm[v] if hasattr(g, 'jm') else st.junc[v] + blk
         return m if v == 0 else Lopen - m
     if kind == 'bend':
-        half = bb
+        # corner block = the overlap of the two arms: longer for sharper points
+        kk = max(2, int(round(1.6 * hm / unit['step'])))
+        i0 = (v - kk) % n if st.closed else max(0, v - kk)
+        i1 = (v + kk) % n if st.closed else min(n - 1, v + kk)
+        v1, v2 = g.P[v] - g.P[i0], g.P[i1] - g.P[v]
+        c_ = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-9)
+        turn = math.degrees(math.acos(max(-1, min(1, c_))))
+        interior = max(20.0, 180.0 - turn)
+        half = float(np.clip(hm / math.tan(math.radians(interior / 2)), 0.9 * hm, 3.5 * hm))
     elif kind == 'thin':
         half = unit['thin']  # a thin line across the stroke, same for every weight
     else:
@@ -582,7 +723,7 @@ def resolve(b, st, g, cum, unit, g0=None):
     return cum[v] + (half if side == 'after' else -half)
 
 
-def decorations(strokes, geos, amt, unit, geos0=None):
+def decorations(strokes, geos, amt, unit, geos0=None, default_layout=False):
     """Checkered: strokes hollowed to a hairline outline, with solid blocks at terminals, junctions,
     sharp bends, the middle of long runs and the 4 extremes of round loops. Hollow parts are reversed
     contours; blocks are where nothing is cut. Contour structure comes from the default master;
@@ -594,17 +735,36 @@ def decorations(strokes, geos, amt, unit, geos0=None):
     for st, g, g0 in zip(strokes, geos, geos0):
         plan = checker_plan(st, g0, unit)
         cum = _arc(g.P, st.closed)
+        cum0 = _arc(g0.P, st.closed)
+        scale = cum[-1] / max(cum0[-1], 1e-6)
         for lb, rb, npts, wraps in plan:
-            s0 = resolve(lb, st, g, cum, unit, g0)
-            s1 = resolve(rb, st, g, cum, unit, g0) + (cum[-1] if wraps else 0)
+            if default_layout:  # heavier weights: same block layout as the default, stretched along the stroke
+                s0 = resolve(lb, st, g0, cum0, unit, g0) * scale
+                s1 = (resolve(rb, st, g0, cum0, unit, g0) + (cum0[-1] if wraps else 0)) * scale
+            else:
+                s0 = resolve(lb, st, g, cum, unit, g0)
+                s1 = resolve(rb, st, g, cum, unit, g0) + (cum[-1] if wraps else 0)
             if s1 < s0:
                 s1 = s0
             xs = np.linspace(s0, s1, npts)
             pts = [_at(g, cum, x, st.closed) for x in xs]
             Pi = np.array([p[0] for p in pts])
             Ni = np.array([p[3] for p in pts])
-            la = np.array([max(0.0, p[1] - wall) for p in pts])
-            lb_ = np.array([max(0.0, p[2] - wall) for p in pts])
+            if default_layout:
+                # heavy weights: hollow widths of the default, tapered off towards joins and corners
+                p0 = [_at(g0, cum0, x / scale, st.closed) for x in xs]
+                la = np.array([max(0.0, p[1] - wall) for p in p0])
+                lb_ = np.array([max(0.0, p[2] - wall) for p in p0])
+                hm0 = float(np.median(g0.H))
+                tp = np.ones(npts)
+                for desc, side in ((lb, 0), (rb, 1)):
+                    if desc[0] in ('after', 'before') and desc[1][0] in ('junc', 'bend'):
+                        d = (xs - s0) if side == 0 else (s1 - xs)
+                        tp = np.minimum(tp, np.clip(d / (2.0 * hm0 * scale), 0, 1))
+                la, lb_ = la * tp, lb_ * tp
+            else:
+                la = np.array([max(0.0, p[1] - wall) for p in pts])
+                lb_ = np.array([max(0.0, p[2] - wall) for p in pts])
             # keep the hollow from folding on tight curves: cap the concave side by the bend radius
             hmg = float(np.median(g.H))
             span_len = max(s1 - s0, 1e-6)
@@ -711,6 +871,13 @@ def main(src, family, out):
     unit = {'period': max(half_stem * 2.6, 28 * upm / 1000), 'step': step, 'wall': half_stem * 0.11,
             'thin': half_stem * 0.14, 'caph': default['OS/2'].sCapHeight, 'big_R': 0.36}
     print('glyphs decorated', len(geo), 'half stem', round(half_stem, 1))
+    for name in list(geo):
+        strokes, per = geo[name]
+        ends = link_structure(strokes, per[wdef], step)
+        strokes, per = merge_through(strokes, per, ends)
+        for w in per:
+            link_margins(strokes, per[w], half_stem * 0.11)
+        geo[name] = (strokes, per)
 
     # orientation of filled contours in this font
     probe = default['glyf'][cmap[ord('O')]]
@@ -741,7 +908,7 @@ def main(src, family, out):
     def add_decor(font, w, amt):
         glyf = font['glyf']
         for name, (strokes, per) in geo.items():
-            decos = decorations(strokes, per[w], amt, unit, per[wdef])
+            decos = decorations(strokes, per[w], amt, unit, per[wdef], default_layout=w > wdef)
             g = glyf[name]
             coords = list(g.coordinates)
             flags = list(g.flags)
@@ -796,7 +963,7 @@ def main(src, family, out):
     for tag in TAGS:
         # checkered corner masters only at and below the default weight; heavier weights reuse the
         # default hollow sizes moved onto their own strokes (thicker walls, no fragile re-mapping)
-        for w in sorted({wmin, wdef}):
+        for w in sorted({wmin, wdef, wmax}):
             f = clone(masters[w])
             add_decor(f, w, {t: (1.0 if t == tag else 0.0) for t in TAGS})
             sd = SourceDescriptor()
