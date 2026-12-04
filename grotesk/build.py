@@ -421,52 +421,118 @@ def _at(g, cum, x, closed):
     return p, a, b, np.array([-t[1], t[0]])
 
 
+def _turning(P, closed, win):
+    """signed tangent angle (degrees, unwrapped) and local bend radius over +-win samples."""
+    n = len(P)
+    ang = np.zeros(n)
+    R = np.full(n, np.inf)
+    for i in range(n):
+        a, b = (i - 1) % n if closed else max(0, i - 1), (i + 1) % n if closed else min(n - 1, i + 1)
+        d = P[b] - P[a]
+        ang[i] = math.degrees(math.atan2(d[1], d[0]))
+    ang = np.degrees(np.unwrap(np.radians(ang)))
+    for i in range(n):
+        if not closed and (i < win or i >= n - win):
+            continue
+        i0, i1 = (i - win) % n, (i + win) % n
+        v1, v2 = P[i] - P[i0], P[i1] - P[i]
+        l1, l2 = np.linalg.norm(v1), np.linalg.norm(v2)
+        c_ = np.dot(v1, v2) / (l1 * l2 + 1e-9)
+        th = math.acos(max(-1, min(1, c_)))
+        R[i] = ((l1 + l2) / 2) / th if th > 1e-4 else np.inf
+    return ang, R
+
+
 def checker_plan(st, g0, unit):
-    """Structure of the checkered pattern, decided once on the default master.
-    Returns a list of spans; each span is (left boundary, right boundary, n points). A boundary is a
-    descriptor that every master resolves to its own arc position, so blocks scale with the weight."""
+    """Decovar's checkered rules, decided once on the default master:
+    - full blocks at terminals, junctions, sharp corners and the middle of long straight runs
+    - at the horizontal/vertical extremes of curves: a full block if the curve is large
+      (a straight-sided block still fits), otherwise only a thin line across the stroke
+    - nothing else on curves, so blocks never bend.
+    Returns spans (left boundary, right boundary, n points, wraps); boundaries are resolved per master."""
     n = len(g0.P)
     cum = _arc(g0.P, st.closed)
     Lfull = cum[-1]
     hm = float(np.median(g0.H))
+    win = max(2, int(round(1.2 * hm / unit['step'])))
+    ang, R = _turning(g0.P, st.closed, win)
+    caph = unit['caph']
+    straight_R = 2.5 * caph
+    # sharp corners (V point, D corners): big turn over a short distance
     kk = max(2, int(round(1.6 * hm / unit['step'])))
-    bends = []
+    nodes = []  # (index, kind) kind in 'bend' | 'full' | 'thin'
     if n > 2 * kk + 2:
-        ang = np.zeros(n)
         for i in range(n):
             if not st.closed and (i < kk or i >= n - kk):
                 continue
             v1 = g0.P[i] - g0.P[(i - kk) % n]
             v2 = g0.P[(i + kk) % n] - g0.P[i]
             c_ = np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-9)
-            ang[i] = math.degrees(math.acos(max(-1, min(1, c_))))
-        for i in range(n):
-            if ang[i] > 75 and ang[i] >= ang[(i - 1) % n] and ang[i] >= ang[(i + 1) % n]:
-                if not bends or (cum[i] - cum[bends[-1]]) > 3 * hm:
-                    bends.append(i)
+            a_ = math.degrees(math.acos(max(-1, min(1, c_))))
+            if a_ > 75:
+                # local maximum of the turn
+                ok = True
+                for j in (-1, 1):
+                    q = (i + j) % n
+                    w1 = g0.P[q] - g0.P[(q - kk) % n]
+                    w2 = g0.P[(q + kk) % n] - g0.P[q]
+                    cq = np.dot(w1, w2) / (np.linalg.norm(w1) * np.linalg.norm(w2) + 1e-9)
+                    if math.degrees(math.acos(max(-1, min(1, cq)))) > a_:
+                        ok = False
+                if ok:
+                    nodes.append((i, 'bend'))
+    # extremes of curves: tangent crosses a multiple of 90 degrees where the stroke actually curves
+    rng = range(n) if st.closed else range(1, n)
+    for i in rng:
+        a0, a1 = ang[(i - 1) % n], ang[i]
+        if st.closed and i == 0:
+            continue
+        k0, k1 = math.floor(a0 / 90), math.floor(a1 / 90)
+        if k0 != k1 and np.isfinite(R[i]) and R[i] < straight_R:
+            if any(abs(cum[i] - cum[j]) < 2.5 * hm or (st.closed and abs(abs(cum[i] - cum[j]) - Lfull) < 2.5 * hm)
+                   for j, _ in nodes):
+                continue
+            if not st.closed:
+                # too close to an end: the end block covers it
+                if (st.term[0] and cum[i] < 3 * hm) or (st.term[1] and cum[-1] - cum[i] < 3 * hm) \
+                        or (not st.term[0] and cum[i] < st.junc[0] + 2 * hm) \
+                        or (not st.term[1] and cum[-1] - cum[i] < st.junc[1] + 2 * hm):
+                    continue
+            # radius of the curve at the extreme, measured over a wider stretch
+            wide = max(win, int(round(3 * hm / unit['step'])))
+            i0, i1 = (i - wide) % n if st.closed else max(0, i - wide), (i + wide) % n if st.closed else min(n - 1, i + wide)
+            v1, v2 = g0.P[i] - g0.P[i0], g0.P[i1] - g0.P[i]
+            th = math.acos(max(-1, min(1, np.dot(v1, v2) / (np.linalg.norm(v1) * np.linalg.norm(v2) + 1e-9))))
+            Rw = ((np.linalg.norm(v1) + np.linalg.norm(v2)) / 2) / th if th > 1e-4 else np.inf
+            nodes.append((i, 'full' if Rw >= unit['big_R'] * caph else 'thin'))
+    nodes.sort()
     if st.closed:
-        anchors = [('bend', i) for i in bends]
+        anchors = [(k, i) for i, k in nodes]
         if not anchors:
             idx = sorted({int(np.argmax(g0.P[:, 0])), int(np.argmin(g0.P[:, 0])),
                           int(np.argmax(g0.P[:, 1])), int(np.argmin(g0.P[:, 1]))})
-            anchors = [('ext', i) for i in idx]
-        bounds = [(a, a) for a in anchors]  # each anchor is a block: (right side of block, left side of block)
-        pairs = []
-        for j in range(len(anchors)):
-            pairs.append((('after', anchors[j]), ('before', anchors[(j + 1) % len(anchors)]), j == len(anchors) - 1))
+            anchors = [('full', i) for i in idx]
+        pairs = [(('after', anchors[j]), ('before', anchors[(j + 1) % len(anchors)]), j == len(anchors) - 1)
+                 for j in range(len(anchors))]
     else:
         first = ('term', 0) if st.term[0] else ('junc', 0)
         last = ('term', 1) if st.term[1] else ('junc', 1)
-        anchors = [first] + [('bend', i) for i in bends] + [last]
+        anchors = [first] + [(k, i) for i, k in nodes] + [last]
         pairs = [(('after', anchors[j]), ('before', anchors[j + 1]), False) for j in range(len(anchors) - 1)]
     plan = []
     for lb, rb, wraps in pairs:
         s0 = resolve(lb, st, g0, cum, unit)
         s1 = resolve(rb, st, g0, cum, unit) + (Lfull if wraps else 0)
-        if s1 - s0 > 7 * hm and not st.closed:  # long open run: add a mid block
-            plan.append((lb, ('midL', lb, rb, wraps), max(2, int((s1 - s0) / 2 / unit['step'])), wraps))
-            plan.append((('midR', lb, rb, wraps), rb, max(2, int((s1 - s0) / 2 / unit['step'])), wraps))
-        elif s1 - s0 > 0.5 * hm:
+        # is this run straight? (mid blocks only on straight runs)
+        i0, i1 = int(np.searchsorted(cum, s0 % Lfull if st.closed else s0)), int(np.searchsorted(cum, s1 % Lfull if st.closed else s1))
+        ids = [(i0 + j) % n for j in range(((i1 - i0) % n) + 1)] if st.closed else list(range(max(0, i0), min(n, i1 + 1)))
+        rr = [R[j] for j in ids if np.isfinite(R[j])]
+        straight = (not rr) or min(rr) > 1.2 * caph
+        if straight and s1 - s0 > 0.55 * caph:
+            m = max(2, int((s1 - s0) / 2 / unit['step']))
+            plan.append((lb, ('midL', lb, rb, wraps), m, wraps))
+            plan.append((('midR', lb, rb, wraps), rb, m, wraps))
+        elif s1 - s0 > 0.4 * hm:
             plan.append((lb, rb, max(2, int((s1 - s0) / unit['step'])), wraps))
     return plan
 
@@ -507,7 +573,12 @@ def resolve(b, st, g, cum, unit, g0=None):
         h0 = float(np.median(g0.H)) if g0 is not None else hm
         m = st.junc[v] * (hm / max(h0, 1e-6)) + blk
         return m if v == 0 else Lopen - m
-    half = bb if kind == 'bend' else blk
+    if kind == 'bend':
+        half = bb
+    elif kind == 'thin':
+        half = unit['thin']  # a thin line across the stroke, same for every weight
+    else:
+        half = blk
     return cum[v] + (half if side == 'after' else -half)
 
 
@@ -637,7 +708,8 @@ def main(src, family, out):
         if name in 'HILTEFNMU':
             stem += [float(np.median(gg.H)) for gg in g0]
     half_stem = float(np.median(stem)) if stem else 40 * upm / 1000
-    unit = {'period': max(half_stem * 2.6, 28 * upm / 1000), 'step': step, 'wall': half_stem * 0.11}
+    unit = {'period': max(half_stem * 2.6, 28 * upm / 1000), 'step': step, 'wall': half_stem * 0.11,
+            'thin': half_stem * 0.14, 'caph': default['OS/2'].sCapHeight, 'big_R': 0.36}
     print('glyphs decorated', len(geo), 'half stem', round(half_stem, 1))
 
     # orientation of filled contours in this font
