@@ -40,7 +40,7 @@
   .bar .seg{display:flex;border:1px solid var(--line);border-radius:6px;overflow:hidden}
   .bar .seg button{border:0;border-radius:0}
   .bar .seg button+button{border-left:1px solid var(--line)}
-  #sample{flex:1;padding:40px 48px;outline:none;text-transform:uppercase;word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap}
+  #sample{flex:1;padding:40px 48px;outline:none;word-break:break-word;overflow-wrap:anywhere;white-space:pre-wrap}
   .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:1px;background:var(--line);padding:0;margin:0 24px 40px;border:1px solid var(--line)}
   .grid div{background:var(--bg);aspect-ratio:1;display:flex;align-items:center;justify-content:center;position:relative}
   .grid div span{position:absolute;left:6px;top:4px;font:10px ui-monospace,monospace;color:var(--dim)}
@@ -84,7 +84,7 @@
   <main>
     <div class="bar">
       <div class="seg" id="view"><button data-v="text" class="on">Text</button><button data-v="glyphs">Glyphs</button></div>
-      <div class="seg" id="texts"><button data-t="ABCDEFGHIJKLMNOPQRSTUVWXYZ">A–Z</button><button data-t="DECOVAR">Word</button><button data-t="SPHINX OF BLACK QUARTZ, JUDGE MY VOW">Pangram</button><button data-t="0123456789 !?&@#$£+-=">Figures</button></div>
+      <div class="seg" id="texts"><button data-t="ABCDEFGHIJKLMNOPQRSTUVWXYZ">A–Z</button><button data-t="DECOVAR">Word</button><button data-t="Hamburgefonts">Lowercase</button><button data-t="SPHINX OF BLACK QUARTZ, JUDGE MY VOW">Pangram</button><button data-t="0123456789 !?&@#$£+-=">Figures</button></div>
       <span class="sp"></span>
       <span class="sub" style="margin:0">Type in the sample to edit · drop a font anywhere</span>
     </div>
@@ -97,6 +97,7 @@
 <script>
 // Fonts in this repo. Add the Helvetica build here when it exists.
 const FONTS = [
+  {name:'Decovar Inter Tight', url:'../fonts/DecovarInterTight-VF.ttf'},
   {name:'Decovar Alpha (original)', url:'../fonts/DecovarAlpha-VF.ttf'},
 ];
 
